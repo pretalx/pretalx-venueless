@@ -6,6 +6,7 @@ from django.urls import resolve, reverse
 from django.utils.translation import gettext_lazy as _
 
 from pretalx.cfp.signals import html_above_profile_page, html_above_submission_list
+from pretalx.common.signals import activitylog_display
 from pretalx.orga.signals import event_copy_data, nav_event_settings
 from pretalx.schedule.signals import schedule_release
 
@@ -95,3 +96,12 @@ def copy_event_settings(sender, other, **kwargs):
         join_start=join_start,
         join_text=old_settings.join_text,
     )
+
+
+@receiver(activitylog_display, dispatch_uid="pretalx_venueless_activitylog_display")
+def venueless_activitylog_display(sender, activitylog, **kwargs):
+    return {
+        "pretalx_venueless.settings.changed": _(
+            "The Venueless settings have been modified."
+        )
+    }.get(activitylog.action_type)

@@ -10,7 +10,6 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.decorators.clickjacking import xframe_options_exempt
@@ -59,6 +58,12 @@ class Settings(EventSettingsPermission, FormView):
         stored = VenuelessSettings.objects.filter(pk=form.instance.pk)
         old_values = stored.values().first()
         form.save()
+        if stored.values().first() != old_values:
+            self.request.event.log_action(
+                "pretalx_venueless.settings.changed",
+                person=self.request.user,
+                orga=True,
+            )
 
         response = None
         try:
