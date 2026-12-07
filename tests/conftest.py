@@ -2,7 +2,7 @@ import datetime as dt
 
 import pytest
 from django.core import management
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 
 from pretalx.event.domain.event import initialise_event
 from pretalx.event.domain.plugins import enable_plugin
@@ -95,6 +95,17 @@ def review_user(event):
 
 
 @pytest.fixture
+def outsider_user():
+    with scopes_disabled():
+        return User.objects.create_user(
+            password="outsiderpassw0rd",
+            email="outsider@example.org",
+            name="Outsider",
+            email_verification_state=EmailVerificationState.VERIFIED,
+        )
+
+
+@pytest.fixture
 def orga_client(orga_user, client):
     client.force_login(orga_user)
     return client
@@ -108,18 +119,19 @@ def review_client(review_user, client):
 
 @pytest.fixture
 def venueless_settings(event):
-    settings, _ = VenuelessSettings.objects.get_or_create(
-        event=event,
-        defaults={
-            "token": "test-token-123",
-            "url": "https://venueless.example.com/",
-            "secret": "test-secret",
-            "issuer": "test-issuer",
-            "audience": "test-audience",
-            "join_url": "https://venueless.example.com/join",
-            "show_join_link": True,
-        },
-    )
+    with scope(event=event):
+        settings, _ = VenuelessSettings.objects.get_or_create(
+            event=event,
+            defaults={
+                "token": "test-token-123",
+                "url": "https://venueless.example.com/",
+                "secret": "test-secret",
+                "issuer": "test-issuer",
+                "audience": "test-audience",
+                "join_url": "https://venueless.example.com/join",
+                "show_join_link": True,
+            },
+        )
     return settings
 
 

@@ -56,6 +56,8 @@ class Settings(EventSettingsPermission, FormView):
         return data
 
     def form_valid(self, form):
+        stored = VenuelessSettings.objects.filter(pk=form.instance.pk)
+        old_values = stored.values().first()
         form.save()
 
         response = None
@@ -105,7 +107,9 @@ class SpeakerJoin(View):
             raise PermissionDenied
 
         venueless_settings = VenuelessSettings.for_event(request.event)
-        if venueless_settings.join_start and venueless_settings.join_start < now():
+        if not venueless_settings or not venueless_settings.secret:
+            raise Http404
+        if not venueless_settings.can_join:
             raise PermissionDenied
 
         talks = request.event.talks.filter(speakers=speaker).distinct()

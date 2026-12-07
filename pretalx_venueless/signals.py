@@ -13,7 +13,7 @@ from .models import VenuelessSettings
 from .venueless import push_to_venueless
 
 
-@receiver(schedule_release, dispatch_uid="venuless_schedule_release")
+@receiver(schedule_release, dispatch_uid="pretalx_venueless_schedule_release")
 def on_schedule_release(sender, schedule, user, **kwargs):
     venueless_settings = VenuelessSettings.for_event(sender)
     if not venueless_settings:
@@ -24,7 +24,7 @@ def on_schedule_release(sender, schedule, user, **kwargs):
         push_to_venueless(sender, venueless_settings)
 
 
-@receiver(nav_event_settings, dispatch_uid="venueless_nav_settings")
+@receiver(nav_event_settings, dispatch_uid="pretalx_venueless_nav_settings")
 def navbar_info(sender, request, **kwargs):
     url = resolve(request.path_info)
 
@@ -44,12 +44,14 @@ def navbar_info(sender, request, **kwargs):
     ]
 
 
-@receiver(html_above_profile_page, dispatch_uid="venueless_profile_page_join")
+@receiver(html_above_profile_page, dispatch_uid="pretalx_venueless_profile_page_join")
 def profile_page_join(sender, request, **kwargs):
     return render_join_link(sender, request)
 
 
-@receiver(html_above_submission_list, dispatch_uid="venueless_submission_page_join")
+@receiver(
+    html_above_submission_list, dispatch_uid="pretalx_venueless_submission_page_join"
+)
 def submission_page_join(sender, request, **kwargs):
     return render_join_link(sender, request)
 
@@ -77,7 +79,7 @@ def render_join_link(event, request):
     return template.render(ctx, request=request)
 
 
-@receiver(event_copy_data, dispatch_uid="venueless_copy_data")
+@receiver(event_copy_data, dispatch_uid="pretalx_venueless_copy_data")
 def copy_event_settings(sender, other, **kwargs):
     # Token, URLs and JWT secrets identify one venueless world, so only
     # the join button settings travel to the new event.

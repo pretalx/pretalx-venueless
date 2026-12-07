@@ -1,6 +1,7 @@
 from django.db import models
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
+from django_scopes import ScopedManager
 from i18nfield.fields import I18nTextField
 
 from pretalx.common.text.phrases import phrases
@@ -54,6 +55,8 @@ class VenuelessSettings(models.Model):
         null=True,
         blank=True,
     )
+
+    objects = ScopedManager(event="event")
 
     def __str__(self):
         return f"VenuelessSettings(event={self.event})"

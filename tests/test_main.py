@@ -53,9 +53,27 @@ def test_orga_can_save_settings(orga_client, event):
             follow=True,
         )
     assert response.status_code == 200
-    settings = VenuelessSettings.objects.get(event=event)
+    with scope(event=event):
+        settings = VenuelessSettings.objects.get(event=event)
+        log = event.logged_actions().get(
+            action_type="pretalx_venueless.settings.changed"
+        )
+        assert log.display
     assert settings.url == "https://venueless.example.com/"
     assert settings.token == "test-token"
+
+    with patch("pretalx_venueless.views.push_to_venueless") as mock_push:
+        mock_push.return_value = MagicMock(status=200)
+        orga_client.post(
+            url, {"url": "https://venueless.example.com/", "token": "test-token"}
+        )
+    with scope(event=event):
+        assert (
+            event.logged_actions()
+            .filter(action_type="pretalx_venueless.settings.changed")
+            .count()
+            == 1
+        )
 
 
 @pytest.mark.django_db
@@ -77,7 +95,8 @@ def test_orga_can_save_settings_with_join_link(orga_client, event):
             follow=True,
         )
     assert response.status_code == 200
-    settings = VenuelessSettings.objects.get(event=event)
+    with scope(event=event):
+        settings = VenuelessSettings.objects.get(event=event)
     assert settings.show_join_link is True
     assert settings.secret == "secret-key"
 
@@ -161,11 +180,30 @@ def test_orga_settings_with_token_in_get(orga_client, event):
 
 
 @pytest.mark.django_db
-def test_reviewer_cannot_access_settings(review_client, event):
-    response = review_client.get(
-        reverse(SETTINGS_URL_NAME, kwargs={"event": event.slug})
-    )
-    assert response.status_code == 404
+@pytest.mark.parametrize(
+    ("user_fixture", "expected"),
+    ((None, 302), ("outsider_user", 404), ("review_user", 404)),
+)
+def test_settings_rejects_unauthorised_users(
+    client, event, request, user_fixture, expected
+):
+    if user_fixture:
+        client.force_login(request.getfixturevalue(user_fixture))
+    url = reverse(SETTINGS_URL_NAME, kwargs={"event": event.slug})
+    with patch("pretalx_venueless.views.push_to_venueless") as mock_push:
+        get_response = client.get(url)
+        post_response = client.post(
+            url, {"url": "https://venueless.example.com/", "token": "test-token"}
+        )
+    assert get_response.status_code == expected
+    assert post_response.status_code == expected
+    if expected == 302:
+        assert "/login/" in get_response.url
+    mock_push.assert_not_called()
+    with scope(event=event):
+        assert not VenuelessSettings.objects.filter(
+            event=event, token="test-token"
+        ).exists()
 
 
 @pytest.mark.django_db
@@ -226,7 +264,10 @@ def test_push_to_venueless_success(event):
     VenuelessSettings.objects.create(
         event=event, token="test-token", url="https://venueless.example.com/"
     )
-    with patch("pretalx_venueless.venueless.urllib3.request") as mock_request:
+    with (
+        patch("pretalx_venueless.venueless.urllib3.request") as mock_request,
+        scope(event=event),
+    ):
         mock_request.return_value.status = 200
         response = push_to_venueless(event)
     assert response.status == 200
@@ -251,11 +292,14 @@ def test_push_to_venueless_failure(event):
     VenuelessSettings.objects.create(
         event=event, token="test-token", url="https://venueless.example.com/"
     )
-    with patch("pretalx_venueless.venueless.urllib3.request") as mock_request:
+    with (
+        patch("pretalx_venueless.venueless.urllib3.request") as mock_request,
+        scope(event=event),
+    ):
         mock_request.return_value.status = 500
         response = push_to_venueless(event)
+        assert VenuelessSettings.for_event(event).last_push is None
     assert response.status == 500
-    assert VenuelessSettings.for_event(event).last_push is None
 
 
 @pytest.mark.django_db
@@ -263,14 +307,20 @@ def test_schedule_release_signal(event):
     settings = VenuelessSettings.objects.create(
         event=event, token="test-token", url="https://venueless.example.com/"
     )
-    with patch("pretalx_venueless.signals.push_to_venueless") as mock_push:
+    with (
+        patch("pretalx_venueless.signals.push_to_venueless") as mock_push,
+        scope(event=event),
+    ):
         schedule_release.send(sender=event, schedule=None, user=None)
     mock_push.assert_called_once_with(event, settings)
 
 
 @pytest.mark.django_db
 def test_schedule_release_signal_without_settings(event):
-    with patch("pretalx_venueless.signals.push_to_venueless") as mock_push:
+    with (
+        patch("pretalx_venueless.signals.push_to_venueless") as mock_push,
+        scope(event=event),
+    ):
         schedule_release.send(sender=event, schedule=None, user=None)
     mock_push.assert_not_called()
 
@@ -278,7 +328,10 @@ def test_schedule_release_signal_without_settings(event):
 @pytest.mark.django_db
 def test_schedule_release_signal_without_url(event):
     VenuelessSettings.objects.create(event=event)
-    with patch("pretalx_venueless.signals.push_to_venueless") as mock_push:
+    with (
+        patch("pretalx_venueless.signals.push_to_venueless") as mock_push,
+        scope(event=event),
+    ):
         schedule_release.send(sender=event, schedule=None, user=None)
     mock_push.assert_not_called()
 
@@ -397,7 +450,7 @@ def test_speaker_can_join_with_avatar(
 
 
 @pytest.mark.django_db
-def test_speaker_join_blocked_after_join_start(
+def test_speaker_can_join_after_join_start(
     released_speaker_client, event, venueless_settings
 ):
     venueless_settings.join_start = now() - timedelta(days=1)
@@ -405,7 +458,32 @@ def test_speaker_join_blocked_after_join_start(
     response = released_speaker_client.post(
         reverse(JOIN_URL_NAME, kwargs={"event": event.slug})
     )
-    assert response.status_code == 403
+    assert response.status_code == 302
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    (
+        ({"join_start": now() + timedelta(days=1)}, 403),
+        ({"show_join_link": False}, 403),
+        ({"secret": None}, 404),
+        (None, 404),
+    ),
+)
+def test_speaker_join_rejected(
+    released_speaker_client, event, venueless_settings, changes, expected
+):
+    if changes is None:
+        venueless_settings.delete()
+    else:
+        for key, value in changes.items():
+            setattr(venueless_settings, key, value)
+        venueless_settings.save()
+    response = released_speaker_client.post(
+        reverse(JOIN_URL_NAME, kwargs={"event": event.slug})
+    )
+    assert response.status_code == expected
 
 
 def _copied_event(event, plugin):
@@ -434,7 +512,8 @@ def test_event_copy_copies_join_settings_only(
     venueless_settings.last_push = now()
     venueless_settings.save()
     new_event = _copied_event(event, "pretalx_venueless")
-    new_settings = VenuelessSettings.objects.get(event=new_event)
+    with scope(event=new_event):
+        new_settings = VenuelessSettings.objects.get(event=new_event)
     assert new_settings.show_join_link is True
     assert str(new_settings.join_text) == "Welcome"
     if with_join_start:
@@ -446,10 +525,12 @@ def test_event_copy_copies_join_settings_only(
     for field in ("token", "url", "secret", "issuer", "audience", "join_url"):
         assert getattr(new_settings, field) is None
     assert new_settings.last_push is None
-    assert VenuelessSettings.objects.filter(event=event).exists()
+    with scope(event=event):
+        assert VenuelessSettings.objects.filter(event=event).exists()
 
 
 @pytest.mark.django_db
 def test_event_copy_without_settings(event):
     new_event = _copied_event(event, "pretalx_venueless")
-    assert not VenuelessSettings.objects.filter(event=new_event).exists()
+    with scope(event=new_event):
+        assert not VenuelessSettings.objects.filter(event=new_event).exists()
